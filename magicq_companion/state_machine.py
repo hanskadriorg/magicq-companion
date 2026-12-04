@@ -31,6 +31,7 @@ class SectionTracker:
     def __init__(self, cfg: DetectionConfig, frame_rate: float) -> None:
         self.cfg = cfg
         self.state = Section.GROOVE
+        self.prev_state: Section | None = None
         self.t_in_state = 0.0
         self.build_progress = 0.0
 
@@ -184,6 +185,7 @@ class SectionTracker:
     def reset_on_silence(self) -> None:
         """Clear active section/ramp state once audio has been absent."""
         self.state = Section.GROOVE
+        self.prev_state = None
         self.t_in_state = 0.0
         self.build_progress = 0.0
         self._ev_breakdown = 0.0
@@ -274,6 +276,7 @@ class SectionTracker:
         previous = self.state
         self._transition(f)
         if self.state is not previous:
+            self.prev_state = previous
             self.t_in_state = 0.0
             self._ev_breakdown = self._ev_build = 0.0
             self._ev_groove = self._ev_fizzle = 0.0

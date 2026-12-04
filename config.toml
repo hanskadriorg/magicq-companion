@@ -24,6 +24,8 @@ fps = 40
 priority = 100
 # Live dashboard Output switch. Boot / process start uses [server] startup_output.
 enabled = true
+# Playback channel logic: "additive" (blackout when silent) | "or" (always-on, no darkness).
+channel_mode = "additive"
 
 [server]
 # Output switch after Companion starts or host reboots.

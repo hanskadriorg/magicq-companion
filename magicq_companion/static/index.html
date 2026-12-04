@@ -589,6 +589,12 @@
         <label id="lblPriority">sACN priority
           <input type="number" id="inPriority" min="0" max="200" step="1" value="100">
         </label>
+        <label style="flex:1 1 210px">Channel logic
+          <select id="selChannelMode" title="Additive blacks out playbacks when silent; Always-on OR guarantees a section playback is always active (no darkness)">
+            <option value="additive">Additive (blackout when silent)</option>
+            <option value="or">Always-on OR (no darkness)</option>
+          </select>
+        </label>
       </div>
       <div class="settings settings-row">
         <div class="seg-label">Genre Policy Layer (adapts per genre &amp; learns your tweaks)</div>
@@ -1014,11 +1020,22 @@ function update(s) {
   const color = COLORS[s.section] || "#e8eaed";
 
   const gated = s.signal_live === false;
+  const orMode = s.channel_mode === "or";
   if (!analyzerOn) {
     $("section").textContent = "PAUSED";
     $("section").style.color = COLORS.off;
     $("glow").style.setProperty("--glow-color", COLORS.off);
     $("sectionSub").textContent = "Analyzer off — server/UI still running";
+  } else if (!outputEnabled) {
+    $("section").textContent = "OFF";
+    $("section").style.color = COLORS.off;
+    $("glow").style.setProperty("--glow-color", COLORS.off);
+    $("sectionSub").textContent = "DMX blackout — analysis still running";
+  } else if (gated && orMode) {
+    $("section").textContent = "IDLE · BREAKDOWN";
+    $("section").style.color = COLORS.breakdown;
+    $("glow").style.setProperty("--glow-color", COLORS.breakdown);
+    $("sectionSub").textContent = "No audio — holding Breakdown look (Always-on OR, no darkness)";
   } else if (gated) {
     $("section").textContent = "NO AUDIO";
     $("section").style.color = COLORS.off;
@@ -1027,11 +1044,6 @@ function update(s) {
     $("sectionSub").textContent = quiet > 0
       ? `Idle (DMX off) — silent for ${Math.floor(quiet / 60)}:${String(quiet % 60).padStart(2, "0")}`
       : "Idle (DMX off) — waiting for audio above noise floor";
-  } else if (!outputEnabled) {
-    $("section").textContent = "OFF";
-    $("section").style.color = COLORS.off;
-    $("glow").style.setProperty("--glow-color", COLORS.off);
-    $("sectionSub").textContent = "DMX blackout — analysis still running";
   } else {
     $("section").textContent = s.section.toUpperCase();
     $("section").style.color = color;
@@ -2064,6 +2076,7 @@ function applyMetaToForm(meta, devices, interfaces) {
   $("inPort").value = meta.port ?? (meta.protocol === "sacn" ? 5568 : 6454);
   $("inUni").value = meta.universe ?? 0;
   $("inPriority").value = meta.priority ?? 100;
+  if (meta.channel_mode) $("selChannelMode").value = meta.channel_mode;
   syncOutputLabels();
 
   if (meta.bpm_rate_min || meta.bpm_rate_max) {
@@ -2162,6 +2175,10 @@ $("selVizMode").onchange = () => {
 
 $("selGenreMode").onchange = () => {
   postSettings({ genre_mode: $("selGenreMode").value }, "settingsNote", "Genre agent mode saved");
+};
+
+$("selChannelMode").onchange = () => {
+  postSettings({ channel_mode: $("selChannelMode").value }, "settingsNote", "Channel logic saved");
 };
 
 $("selStyle").onchange = () => {
@@ -2369,6 +2386,7 @@ $("btnApply").onclick = async () => {
     const body = {
       protocol: $("selProtocol").value,
       mode: net.mode,
+      channel_mode: $("selChannelMode").value,
       interface: net.interface,
       port: Number($("inPort").value),
       universe: Number($("inUni").value),

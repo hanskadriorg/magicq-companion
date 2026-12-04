@@ -16,6 +16,16 @@ class NetworkConfig:
     ip: str = "127.0.0.1"
 
 
+CHANNEL_MODES = ("additive", "or")
+
+
+def coerce_channel_mode(value: object) -> str:
+    raw = str(value or "additive").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in ("or", "always_on", "no_darkness", "exclusive", "latch"):
+        return "or"
+    return "additive"
+
+
 @dataclass
 class ArtNetConfig:
     # Network DMX output (section name kept as [artnet] for compatibility).
@@ -33,6 +43,8 @@ class ArtNetConfig:
     priority: int = 100
     # Live dashboard Output switch. Boot / process start uses [server] startup_output.
     enabled: bool = True
+    # Playback switching mode: "additive" (allows silence blackout) | "or" (always-on, no darkness).
+    channel_mode: str = "additive"
 
 
 INPUT_CHANNEL_CHOICES = ("left", "right", "both")
@@ -492,6 +504,7 @@ def load_config(path: str | Path | None) -> Config:
     _migrate_legacy_intensity(cfg, data.get("detection", {}))
     _migrate_control_channel_addresses(cfg)
     _sync_shared_network(cfg)
+    cfg.artnet.channel_mode = coerce_channel_mode(cfg.artnet.channel_mode)
     cfg.audio.input_channel = coerce_input_channel(cfg.audio.input_channel)
     cfg.audio.noise_floor_db = clamp_noise_floor(cfg.audio.noise_floor_db)
     cfg.genre.enabled = bool(cfg.genre.enabled)

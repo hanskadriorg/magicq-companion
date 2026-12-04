@@ -27,6 +27,7 @@ from typing import Any
 from .config import (
     ARCHETYPE_NAMES,
     BPM_RATE_NAMES,
+    CHANNEL_MODES,
     GENRE_MODES,
     INPUT_CHANNEL_CHOICES,
     NOISE_FLOOR_RANGE,
@@ -35,6 +36,7 @@ from .config import (
     Config,
     audio_output_cfg,
     clamp_noise_floor,
+    coerce_channel_mode,
     coerce_genre_mode,
     coerce_input_channel,
     coerce_reboot_days,
@@ -232,6 +234,7 @@ class _Manager:
                 visualizer=self.visualizer,
                 visualizer_mode=self.cfg.ui.visualizer_mode,
                 signal_live=live,
+                channel_mode=coerce_channel_mode(self.cfg.artnet.channel_mode),
                 quiet_s=round(b.quiet_s, 1),
                 log_seq=self.log_seq,
                 genre_mode=self.cfg.genre.mode,
@@ -361,6 +364,7 @@ class _Manager:
             "visualizer_mode": self.cfg.ui.visualizer_mode,
             "protocol": self.cfg.artnet.protocol,
             "mode": coerce_mode(self.cfg.artnet.protocol, self.cfg.artnet.mode),
+            "channel_mode": coerce_channel_mode(self.cfg.artnet.channel_mode),
             "interface": self.cfg.network.interface,
             "ip": self.cfg.network.ip,
             "port": self.cfg.artnet.port,
@@ -560,6 +564,7 @@ class _Manager:
         drop_hold_seconds: float | None = None,
         protocol: str | None = None,
         mode: str | None = None,
+        channel_mode: str | None = None,
         port: int | None = None,
         priority: int | None = None,
         interface: str | None = None,
@@ -622,6 +627,12 @@ class _Manager:
                     audio_changed = True
             elif audio_changed:
                 cfg.artnet.mode = coerce_mode(cfg.artnet.protocol, cfg.artnet.mode)
+            channel_mode_changed = False
+            if channel_mode is not None:
+                cm = coerce_channel_mode(channel_mode)
+                if cm != coerce_channel_mode(cfg.artnet.channel_mode):
+                    cfg.artnet.channel_mode = cm
+                    channel_mode_changed = True
             if universe is not None and universe != cfg.artnet.universe:
                 cfg.artnet.universe = universe
                 audio_changed = True
@@ -805,6 +816,7 @@ class _Manager:
                     device_changed,
                     channel_changed,
                     audio_changed,
+                    channel_mode_changed,
                     policy_changed,
                     sensing_changed,
                     style_changed,
@@ -841,6 +853,7 @@ class _Manager:
 
             with self.state_lock:
                 self.state["meta"] = self._meta()
+                self.state["channel_mode"] = cfg.artnet.channel_mode
                 self.state["genre_mode"] = cfg.genre.mode
                 self.state["learning_enabled"] = cfg.genre.learning_enabled
                 if self.bridge is not None and cfg.genre.enabled:
@@ -858,6 +871,12 @@ class _Manager:
                 parts.append(f"input channel -> {cfg.audio.input_channel}")
             if audio_changed:
                 parts.append("output " + describe_output(audio_output_cfg(cfg)))
+            if channel_mode_changed:
+                parts.append(
+                    "channel mode: always-on OR (no darkness)"
+                    if cfg.artnet.channel_mode == "or"
+                    else "channel mode: additive (silence blackout)"
+                )
             if genre_changed:
                 parts.append(f"genre agent {cfg.genre.mode}")
             if learning_flag_changed:
@@ -993,6 +1012,9 @@ class _Manager:
         text = self._upsert_in_section(text, "artnet", "universe", self.cfg.artnet.universe)
         text = self._upsert_in_section(text, "artnet", "priority", self.cfg.artnet.priority)
         text = self._upsert_in_section(text, "artnet", "enabled", self.cfg.artnet.enabled)
+        text = self._upsert_in_section(
+            text, "artnet", "channel_mode", coerce_channel_mode(self.cfg.artnet.channel_mode)
+        )
         text = self._upsert_in_section(text, "audio", "device", self.cfg.audio.device)
         text = self._upsert_in_section(
             text, "audio", "input_channel", self.cfg.audio.input_channel
@@ -1123,6 +1145,7 @@ def _validate_and_apply_settings(manager: _Manager, body: dict) -> tuple[int, di
     drop_hold_seconds = body.get("drop_hold_seconds")
     protocol = body.get("protocol")
     mode = body.get("mode")
+    channel_mode = body.get("channel_mode")
     port = body.get("port")
     priority = body.get("priority")
     interface = body.get("interface")
@@ -1161,6 +1184,11 @@ def _validate_and_apply_settings(manager: _Manager, body: dict) -> tuple[int, di
                     else "sACN destination must be unicast, multicast, or localhost"
                 )
             }
+    if channel_mode is not None:
+        raw_cm = str(channel_mode).strip().lower().replace("-", "_").replace(" ", "_")
+        if raw_cm not in CHANNEL_MODES and raw_cm not in ("always_on", "no_darkness", "exclusive", "latch"):
+            return 400, {"error": "channel_mode must be additive or or"}
+        channel_mode = coerce_channel_mode(raw_cm)
     if interface is not None:
         interface = str(interface).strip()
         if interface.lower() in ("localhost", "lo", "127.0.0.1"):
@@ -1350,6 +1378,7 @@ def _validate_and_apply_settings(manager: _Manager, body: dict) -> tuple[int, di
             drop_hold_seconds=validated_floats["drop_hold_seconds"],
             protocol=protocol,
             mode=mode,
+            channel_mode=channel_mode,
             port=port,
             priority=priority,
             interface=interface,

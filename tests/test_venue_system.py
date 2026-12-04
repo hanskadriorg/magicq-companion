@@ -295,6 +295,18 @@ intensity = 0.42
             with urllib.request.urlopen(reset_req, timeout=3) as resp:
                 reset_res = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(reset_res["ok"])
+
+            cm_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/settings",
+                data=json.dumps({"channel_mode": "or"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(cm_req, timeout=3) as resp:
+                cm_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(cm_res["ok"])
+                self.assertIn("always-on OR", cm_res["message"])
+                self.assertEqual(manager.cfg.artnet.channel_mode, "or")
         finally:
             manager.stop_all()
             if srv_task:
@@ -367,6 +379,75 @@ intensity = 0.42
 
         self.assertTrue(snapshots["resumed"][0])
         self.assertEqual(snapshots["resumed"][2][0], 255)
+
+    def test_or_channel_mode_guarantees_no_darkness_across_silence_and_transitions(self) -> None:
+        from magicq_companion.dmx import build_frame
+        from magicq_companion.simulate import generate_blocks
+
+        cfg = Config()
+        cfg.artnet.channel_mode = "or"
+        sr, hop = cfg.audio.samplerate, cfg.audio.blocksize
+        rng = np.random.default_rng(13)
+
+        def stream():
+            # 3s boot silence -> scripted techno sections -> 6s post-track silence
+            for _ in range(int(3.0 * sr / hop)):
+                yield 1e-4 * rng.standard_normal(hop)
+            for _sec, blk in generate_blocks(
+                sr,
+                hop,
+                script=[("groove", 14), ("breakdown", 8), ("buildup", 10), ("drop", 8)],
+            ):
+                yield blk
+            for _ in range(int(6.0 * sr / hop)):
+                yield 1e-4 * rng.standard_normal(hop)
+
+        bridge = Bridge(cfg, stream(), pace=False, async_genre=False)
+        dark_frames = 0
+        saw_overlap = False
+        boot_dmx: list[int] = []
+        end_dmx: list[int] = []
+
+        def on_frame(b: Bridge) -> None:
+            nonlocal dark_frames, saw_overlap
+            sec_vals = [b.dmx[0], b.dmx[1], b.dmx[2], b.dmx[3]]
+            if max(sec_vals) < 255:
+                dark_frames += 1
+            if sum(1 for v in sec_vals if v == 255) >= 2:
+                saw_overlap = True
+            self.assertGreaterEqual(b.dmx[9], 36)
+            if not boot_dmx and b.t >= 1.5:
+                boot_dmx.extend(b.dmx[:10])
+            if b.t >= 48.0:
+                end_dmx[:] = list(b.dmx[:10])
+
+        bridge.run(on_frame=on_frame)
+
+        self.assertEqual(dark_frames, 0, "OR mode must never leave all section playbacks at 0")
+        self.assertTrue(saw_overlap, "OR mode should overlap outgoing/incoming sections cleanly")
+        # In boot silence & post-track silence, Breakdown (ch 2 -> idx 1) stays at 255.
+        self.assertEqual(boot_dmx[1], 255)
+        self.assertEqual(end_dmx[1], 255)
+
+        # Direct unit check of early BUILDUP ramp protection in build_frame.
+        tracker = SectionTracker(cfg.detection, sr / hop)
+        tracker.prev_state = Section.BREAKDOWN
+        tracker.state = Section.BUILDUP
+        tracker.t_in_state = 1.0
+        tracker.build_progress = 0.05
+        dmx_buf = bytearray(512)
+        build_frame(
+            dmx_buf,
+            cfg.channels,
+            Features(fx_size=80.0, bpm_rate=64.0),
+            tracker,
+            cfg.detection,
+            channel_mode="or",
+            audio_live=True,
+        )
+        self.assertEqual(dmx_buf[1], 255)  # Breakdown held while ramp < 0.30
+        self.assertEqual(dmx_buf[2], 255)  # Buildup active
+        self.assertGreaterEqual(dmx_buf[4], 48)  # Ramp floor prevents dark build start
 
 
 if __name__ == "__main__":

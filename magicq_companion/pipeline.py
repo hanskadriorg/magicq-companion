@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import Config
+from .config import Config, coerce_channel_mode
 from .dmx import build_frame
 from .features import FeatureExtractor, Features
 from .genre_agent import GenreAgent, GenreControlVector
@@ -137,20 +137,27 @@ class Bridge:
                         genre=self.genre,
                         policy=policy_for_hop,
                     )
-                if self.enabled and self.signal_live:
+                mode = coerce_channel_mode(self.cfg.artnet.channel_mode)
+                keep_lit = self.signal_live or (mode == "or")
+                if self.enabled and keep_lit:
                     build_frame(
                         self.dmx,
                         self.cfg.channels,
                         self.features,
                         self.tracker,
                         self.cfg.detection,
+                        channel_mode=mode,
+                        audio_live=self.signal_live,
                     )
                 else:
                     self.dmx[:] = b"\x00" * len(self.dmx)
             else:
                 self.dmx[:] = b"\x00" * len(self.dmx)
 
-            sending = self.analyzing and self.enabled and self.signal_live
+            mode_now = coerce_channel_mode(self.cfg.artnet.channel_mode)
+            sending = self.analyzing and self.enabled and (
+                self.signal_live or mode_now == "or"
+            )
             if self.sender is not None and self._frame_idx % send_every == 0:
                 if sending:
                     self.sender.send(self.dmx)
